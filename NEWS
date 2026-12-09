@@ -4,7 +4,7 @@ OVN v26.03.4 - xx xxx xxxx
      longer inherited by the ACL that determines the verdict in the next
      tier.
    - ACL sampling: "drop" and "reject" ACLs on logical switches with stateful
-     ACLs now sample all denied traffic, including untracked traffic and
+     ACLs now sample denied IP traffic, including untracked traffic and
      traffic of sessions established before the ACL was added.  Such traffic
      was previously not sampled or, for established sessions, attributed to
      the "allow-related" ACL that originally admitted the session.

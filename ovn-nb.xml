@@ -3097,11 +3097,12 @@ or
 
       <p>
         For <code>drop</code> and <code>reject</code> ACLs on a logical
-        switch with stateful ACLs this is also used for sampling all traffic
+        switch with stateful ACLs this is also used for sampling IP traffic
         matched by the ACL, regardless of its connection tracking state.
         Untracked traffic (e.g., traffic entering the logical switch from a
         router port) and traffic that belongs to sessions established before
-        the ACL was added are denied, and therefore sampled, too.  This
+        the ACL was added are denied, and therefore sampled, too, when the
+        <code>acl-new</code> sampling app is configured.  This
         sampler takes precedence over the established session samplers of
         <code>allow-related</code> ACLs.
       </p>
