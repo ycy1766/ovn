@@ -1503,6 +1503,84 @@
           <code>false</code>.
         </column>
 
+        <column name="options" key="stateless_router_port_egress_acl"
+                type='{"type": "boolean"}'>
+          <p>
+            Optional.  If set to <code>true</code>, IP traffic leaving the
+            logical switch through this router port has its connection
+            tracking state cleared before the <code>to-lport</code> ACLs
+            are evaluated.  The default value is <code>false</code>.
+          </p>
+
+          <p>
+            When the logical switch has stateful ACLs, router ports skip
+            conntrack but, by default, keep the connection tracking state
+            that was set in the ingress pipeline in the zone of the source
+            port.  Reply and related traffic of connections tracked for
+            another port is therefore accepted before any
+            <code>to-lport</code> ACL applied to the router port is
+            evaluated, and <code>drop</code> ACLs applied to the router
+            port may mark connections of the source port as blocked.  With
+            this option, the <code>to-lport</code> ACLs applied to the
+            router port are evaluated for every packet as for untracked
+            traffic, which is what a CMS needs in order to implement
+            stateless filtering on router ports of a switch that also has
+            stateful ACLs on other ports.
+          </p>
+
+          <p>
+            This affects every <code>to-lport</code> ACL whose match
+            covers traffic sent to this router port, not only the ACLs
+            that name the port.  In particular, ACLs applied to the whole
+            switch without restricting <code>outport</code> are evaluated
+            for untracked traffic too: replies leaving through this router
+            port are no longer implicitly accepted and need an explicit
+            ACL that allows them.  The same holds for
+            <code>allow-related</code> ACLs applied to the router port
+            itself.  Stateful ACLs whose match is restricted to other
+            ports of the switch (e.g. <code>outport == @port_group</code>
+            of VIFs) are not affected.
+          </p>
+
+          <p>
+            Interaction with other options:
+          </p>
+
+          <ul>
+            <li>
+              The option is ignored on a router port for which
+              <ref column="options" key="enable_router_port_acl"/> is in
+              effect, that is, on the peer of a distributed gateway port
+              with that option set to <code>true</code>.  Such a port
+              uses its own conntrack zone.
+            </li>
+
+            <li>
+              It should not be combined with
+              <ref table="NB_Global" column="options"
+              key="acl_ct_translation"/>.  With that option the L4
+              matches of ACLs other than <code>allow-stateless</code>
+              require tracked packets, so they do not match traffic sent
+              to a router port that has this option set.
+            </li>
+
+            <li>
+              On a switch with
+              <ref table="Logical_Switch" column="other_config"
+              key="enable-stateless-acl-with-lb"/>, traffic sent to this
+              router port that matches an <code>allow-stateless</code>
+              ACL is not sent to conntrack again in the egress pipeline.
+            </li>
+
+            <li>
+              IGMP and MLD packets received from remote ports of an
+              interconnection transit switch with multicast snooping
+              enabled are punted to <code>ovn-controller</code> as
+              before and keep their connection tracking state.
+            </li>
+          </ul>
+        </column>
+
         <column name="options" key="ct-zone-limit"
                 type='{"type": "integer", "minInteger": 0,
                        "maxInteger": 4294967295}'>
@@ -3030,7 +3108,11 @@ or
 
       <p>
         Return traffic from an <code>allow-related</code> flow is always
-        allowed and cannot be changed through an ACL.
+        allowed and cannot be changed through an ACL.  The exception is
+        traffic sent to a router port with
+        <ref table="Logical_Switch_Port" column="options"
+        key="stateless_router_port_egress_acl"/> set: it is evaluated as
+        untracked traffic by the <code>to-lport</code> ACLs.
       </p>
 
       <p>
@@ -3076,7 +3158,12 @@ or
 
       <p>
         Note that you can not create an ACL matching on a port with
-        type=router or type=localnet.
+        type=router or type=localnet.  For router ports, see
+        <ref table="Logical_Switch_Port" column="options"
+        key="enable_router_port_acl"/> and
+        <ref table="Logical_Switch_Port" column="options"
+        key="stateless_router_port_egress_acl"/> for the cases where ACLs that
+        match on the port are supported.
       </p>
     </column>
 

@@ -26368,3 +26368,111 @@ AT_CHECK([grep "lr_out_undnat" lr0flows | ovn_strip_lflows | sort], [0], [dnl
 OVN_CLEANUP_NORTHD
 AT_CLEANUP
 ])
+
+OVN_FOR_EACH_NORTHD_NO_HV([
+AT_SETUP([LS router port stateless_router_port_egress_acl option])
+ovn_start
+
+check ovn-nbctl ls-add sw
+check ovn-nbctl lr-add r
+check ovn-nbctl lrp-add r r-sw 00:00:00:00:00:ff 10.0.0.1/24
+check ovn-nbctl lsp-add-router-port sw sw-r r-sw
+check ovn-nbctl lr-add r2
+check ovn-nbctl lrp-add r2 r2-sw 00:00:00:00:00:fe 10.0.0.254/24
+check ovn-nbctl lsp-add-router-port sw sw-r2 r2-sw
+check ovn-nbctl lsp-add sw vm \
+    -- lsp-set-addresses vm "00:00:00:00:00:02 10.0.0.2"
+
+dnl Stateful ACLs on the VIF.
+check ovn-nbctl pg-add pg_sg vm
+check ovn-nbctl acl-add pg_sg from-lport 1002 'inport == @pg_sg && ip4' \
+    allow-related
+check ovn-nbctl acl-add pg_sg to-lport 1002 \
+    'outport == @pg_sg && ip4 && tcp.dst == 80' allow-related
+check ovn-nbctl acl-add pg_sg to-lport 1001 'outport == @pg_sg && ip4' drop
+
+dnl Stateless ACLs on one router port: replies of tcp/80 are allowed except
+dnl towards 10.0.1.4, everything else is dropped.
+check ovn-nbctl pg-add pg_fw sw-r
+check ovn-nbctl acl-add pg_fw to-lport 1900 'outport == @pg_fw && ip4' drop
+check ovn-nbctl acl-add pg_fw to-lport 2000 \
+    'outport == @pg_fw && ip4 && tcp.src == 80' allow-stateless
+check ovn-nbctl acl-add pg_fw to-lport 2005 \
+    'outport == @pg_fw && ip4 && tcp.src == 80 && ip4.dst == 10.0.1.4' drop
+check ovn-nbctl --wait=sb sync
+
+reply="inport == \"vm\" && eth.src == 00:00:00:00:00:02 && \
+eth.dst == 00:00:00:00:00:ff && ip4.src == 10.0.0.2 && \
+ip4.dst == 10.0.1.4 && ip.ttl == 64 && tcp.src == 80 && tcp.dst == 40000"
+reply_ok="inport == \"vm\" && eth.src == 00:00:00:00:00:02 && \
+eth.dst == 00:00:00:00:00:ff && ip4.src == 10.0.0.2 && \
+ip4.dst == 10.0.1.5 && ip.ttl == 64 && tcp.src == 80 && tcp.dst == 40000"
+
+dnl Default: the router port egress flows keep the ct_state of the ingress
+dnl zone, so the reply skips the ACLs applied to the router port.
+ovn-sbctl dump-flows sw > lflows
+AT_CHECK([grep 'ls_out_pre.*outport == "sw-r")' lflows | ovn_strip_lflows], [0], [dnl
+  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && outport == "sw-r"), action=(next;)
+  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && outport == "sw-r"), action=(next;)
+])
+AT_CHECK([ovn-trace --ct est,rpl sw "$reply" | grep ls_out_acl_eval | grep -c 'priority 65532'], [0], [1
+])
+
+dnl Option set on sw-r only: the pre-LB flow of that port clears the
+dnl ct_state at a priority above the REGBIT_ACL_STATELESS flows.
+check ovn-nbctl --wait=sb set logical_switch_port sw-r \
+    options:stateless_router_port_egress_acl=true
+ovn-sbctl dump-flows sw > lflows
+AT_CHECK([grep 'ls_out_pre.*outport == "sw-r")' lflows | ovn_strip_lflows], [0], [dnl
+  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && outport == "sw-r"), action=(next;)
+  table=??(ls_out_pre_lb      ), priority=116  , match=(ip && outport == "sw-r"), action=(flags.pkt_sampled = 0; ct_clear; next;)
+])
+dnl The other router port is not affected.
+AT_CHECK([grep 'ls_out_pre.*outport == "sw-r2")' lflows | ovn_strip_lflows], [0], [dnl
+  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && outport == "sw-r2"), action=(next;)
+  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && outport == "sw-r2"), action=(next;)
+])
+dnl The higher priority drop ACL decides, even though the packet also
+dnl matches an allow-stateless ACL.
+AT_CHECK([ovn-trace --ct est,rpl sw "$reply" | grep ls_out_acl_eval | grep -c 'priority 3005'], [0], [1
+])
+dnl A reply allowed by the allow-stateless ACL is decided by that ACL.
+AT_CHECK([ovn-trace --ct est,rpl sw "$reply_ok" | grep ls_out_acl_eval | grep -c 'priority 3000'], [0], [1
+])
+
+dnl enable_router_port_acl has no effect on a router port that is not
+dnl the peer of a distributed gateway port, so the new option applies.
+check ovn-nbctl --wait=sb set logical_switch_port sw-r \
+    options:enable_router_port_acl=true
+ovn-sbctl dump-flows sw > lflows
+AT_CHECK([grep -c 'ls_out_pre_lb.*priority=116.*outport == "sw-r")' lflows], [0], [1
+])
+
+dnl On the peer of a distributed gateway port enable_router_port_acl is
+dnl in effect and the new option is ignored.
+check ovn-sbctl chassis-add gw1 geneve 127.0.0.1
+check ovn-nbctl --wait=sb lrp-set-gateway-chassis r-sw gw1
+ovn-sbctl dump-flows sw > lflows
+AT_CHECK([grep -c 'priority=116.*outport == "sw-r")' lflows], [1], [0
+])
+AT_CHECK([grep 'ls_out_pre_lb.*outport == "sw-r")' lflows | ovn_strip_lflows], [0], [dnl
+  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && outport == "sw-r"), action=(next;)
+])
+check ovn-nbctl --wait=sb lrp-del-gateway-chassis r-sw gw1
+check ovn-nbctl --wait=sb remove logical_switch_port sw-r options \
+    enable_router_port_acl
+
+dnl Removing the option restores the default flows.
+check ovn-nbctl --wait=sb remove logical_switch_port sw-r options \
+    stateless_router_port_egress_acl
+ovn-sbctl dump-flows sw > lflows
+AT_CHECK([grep 'ls_out_pre.*outport == "sw-r")' lflows | ovn_strip_lflows], [0], [dnl
+  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && outport == "sw-r"), action=(next;)
+  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && outport == "sw-r"), action=(next;)
+])
+AT_CHECK([ovn-trace --ct est,rpl sw "$reply" | grep ls_out_acl_eval | grep -c 'priority 65532'], [0], [1
+])
+
+OVN_CLEANUP_NORTHD
+AT_CLEANUP
+])
