@@ -1526,9 +1526,21 @@
             router port are evaluated for every packet as for untracked
             traffic, which is what a CMS needs in order to implement
             stateless filtering on router ports of a switch that also has
-            stateful ACLs on other ports.  ACLs with action
-            <code>allow-related</code> applied to such a router port no
-            longer benefit from the borrowed connection tracking state.
+            stateful ACLs on other ports.
+          </p>
+
+          <p>
+            This affects every <code>to-lport</code> ACL whose match
+            covers traffic sent to this router port, not only the ACLs
+            that name the port.  In particular, ACLs applied to the whole
+            switch without restricting <code>outport</code> are evaluated
+            for untracked traffic too: replies leaving through this router
+            port are no longer implicitly accepted and need an explicit
+            ACL that allows them.  The same holds for
+            <code>allow-related</code> ACLs applied to the router port
+            itself.  Stateful ACLs whose match is restricted to other
+            ports of the switch (e.g. <code>outport == @port_group</code>
+            of VIFs) are not affected.
           </p>
 
           <p>
