@@ -6922,9 +6922,26 @@ skip_port_from_conntrack(const struct ovn_datapath *od, struct ovn_port *op,
     /* Clear the ct_state for packets egressing through localnet ports to
      * prevent them from matching flows in ls_out_acl_eval stage based on
      * ct_state carried over from ingress pipeline */
+    /* A router port with "stateless_router_port_egress_acl" must not
+     * evaluate its to-lport ACLs with ct_state borrowed from the ingress
+     * port's zone.
+     * Clear it in the pre-LB stage: that stage runs after the stateless
+     * filters of ls_out_pre_acl, which have a higher priority than the
+     * pre-ACL flow added here, and before the ACL stages.  Use priority
+     * 116: above the REGBIT_ACL_STATELESS pre-LB flows (110 and 115) so
+     * that they cannot preempt the clear, and below the IGMP/MLD punt
+     * flows of interconnect transit switches (120).  A router port with
+     * "enable_router_port_acl" in effect has its own CT zone and is left
+     * alone. */
+    bool clear_rp = lsp_is_router(op->nbsp)
+        && !op->enable_router_port_acl
+        && out_stage == S_SWITCH_OUT_PRE_LB
+        && smap_get_bool(&op->nbsp->options,
+                         "stateless_router_port_egress_acl", false);
+    uint16_t egress_priority = clear_rp ? 116 : priority;
     const char *ingress_action = "next;";
     const char *egress_action =
-        (has_stateful_acl && !lsp_is_localnet(op->nbsp))
+        (has_stateful_acl && !lsp_is_localnet(op->nbsp) && !clear_rp)
         ? "next;"
         : "flags.pkt_sampled = 0; ct_clear; next;";
 
@@ -6934,8 +6951,8 @@ skip_port_from_conntrack(const struct ovn_datapath *od, struct ovn_port *op,
     ovn_lflow_add(lflows, od, in_stage, priority, ingress_match,
                   ingress_action, lflow_ref, WITH_IO_PORT(op->key),
                   WITH_HINT(&op->nbsp->header_));
-    ovn_lflow_add(lflows, od, out_stage, priority, egress_match, egress_action,
-                  lflow_ref, WITH_IO_PORT(op->key),
+    ovn_lflow_add(lflows, od, out_stage, egress_priority, egress_match,
+                  egress_action, lflow_ref, WITH_IO_PORT(op->key),
                   WITH_HINT(&op->nbsp->header_));
 
     free(ingress_match);

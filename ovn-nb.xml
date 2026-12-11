@@ -1503,6 +1503,92 @@
           <code>false</code>.
         </column>
 
+        <column name="options" key="stateless_router_port_egress_acl"
+                type='{"type": "boolean"}'>
+          <p>
+            Optional.  If set to <code>true</code> on a router port,
+            <code>ovn-northd</code> gives the egress pre-LB logical flow
+            of the port priority 116 and makes it clear the conntrack
+            state.  For IP packets that reach the port's priority-116
+            pre-LB flow, <code>ovn-northd</code> clears the inherited
+            conntrack state before <code>to-lport</code> ACL evaluation.
+            The default value is <code>false</code>.
+          </p>
+
+          <p>
+            When the logical switch has stateful ACLs, router ports skip
+            conntrack but, by default, keep the connection tracking state
+            that was set in the ingress pipeline in the zone of the source
+            port.  Reply and related traffic of connections tracked for
+            another port is therefore accepted before any
+            <code>to-lport</code> ACL applied to the router port is
+            evaluated, and <code>drop</code> ACLs applied to the router
+            port may mark connections of the source port as blocked.  With
+            this option, <code>to-lport</code> ACLs that match the packets
+            described above are evaluated as for untracked traffic, which
+            is what a CMS needs in order to implement stateless filtering
+            on router ports of a switch that also has stateful ACLs on
+            other ports.
+          </p>
+
+          <p>
+            This applies to any <code>to-lport</code> ACL whose match
+            covers those packets, not only to the ACLs that name the
+            port.  In particular, ACLs applied to the whole switch without
+            restricting <code>outport</code> are evaluated for untracked
+            traffic too: replies leaving through this router port are no
+            longer implicitly accepted and need an explicit ACL that
+            allows them.  The same holds for <code>allow-related</code>
+            ACLs applied to the router port itself.  Stateful ACLs whose
+            match is restricted to other ports of the switch (e.g.
+            <code>outport == @port_group</code> of VIFs) are not affected.
+          </p>
+
+          <p>
+            Interaction with other options:
+          </p>
+
+          <ul>
+            <li>
+              The option is ignored on a router port for which
+              <ref column="options" key="enable_router_port_acl"/> is in
+              effect, that is, on the peer of a distributed gateway port
+              with that option set to <code>true</code>.  Such a port
+              uses its own conntrack zone.
+            </li>
+
+            <li>
+              <code>ovn-northd</code> does not reject the combination
+              with <ref table="NB_Global" column="options"
+              key="acl_ct_translation"/>, but the two options should not
+              be used together.  With <code>acl_ct_translation</code>,
+              matches on TCP, UDP and SCTP port fields of ACLs other than
+              <code>allow-stateless</code> and <code>pass</code> are
+              translated to conntrack fields, which are only set for
+              tracked packets.  For the untracked packets sent to a
+              router port with this option, a <code>drop</code> rule
+              that depends on a translated port field can fail to match,
+              allowing a lower-priority rule to decide the packet.
+            </li>
+
+            <li>
+              On a switch with
+              <ref table="Logical_Switch" column="other_config"
+              key="enable-stateless-acl-with-lb"/>, traffic sent to this
+              router port that matches an <code>allow-stateless</code>
+              ACL is not sent to conntrack again in the egress pipeline.
+            </li>
+
+            <li>
+              IGMP and MLD packets received from remote ports of an
+              interconnection transit switch with multicast snooping
+              enabled match a higher priority pre-LB flow that punts them
+              to <code>ovn-controller</code>.  They do not reach the
+              priority-116 flow and keep their conntrack state.
+            </li>
+          </ul>
+        </column>
+
         <column name="options" key="ct-zone-limit"
                 type='{"type": "integer", "minInteger": 0,
                        "maxInteger": 4294967295}'>
@@ -3079,7 +3165,12 @@ or
 
       <p>
         Return traffic from an <code>allow-related</code> flow is always
-        allowed and cannot be changed through an ACL.
+        allowed and cannot be changed through an ACL.  The exception is
+        traffic whose conntrack state is cleared because of
+        <ref table="Logical_Switch_Port" column="options"
+        key="stateless_router_port_egress_acl"/>; see that option for the
+        conditions.  Such traffic is evaluated as untracked traffic by
+        the <code>to-lport</code> ACLs.
       </p>
 
       <p>
@@ -3125,7 +3216,12 @@ or
 
       <p>
         Note that you can not create an ACL matching on a port with
-        type=router or type=localnet.
+        type=router or type=localnet.  For router ports, see
+        <ref table="Logical_Switch_Port" column="options"
+        key="enable_router_port_acl"/> and
+        <ref table="Logical_Switch_Port" column="options"
+        key="stateless_router_port_egress_acl"/> for the cases where ACLs that
+        match on the port are supported.
       </p>
     </column>
 
