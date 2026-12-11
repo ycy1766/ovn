@@ -6918,9 +6918,16 @@ skip_port_from_conntrack(const struct ovn_datapath *od, struct ovn_port *op,
     /* Clear the ct_state for packets egressing through localnet ports to
      * prevent them from matching flows in ls_out_acl_eval stage based on
      * ct_state carried over from ingress pipeline */
+    /* A router port with "stateless_router_port_acl" never evaluates its
+     * to-lport ACLs with ct_state borrowed from the ingress port's zone.
+     * "enable_router_port_acl" (own CT zone) takes precedence. */
+    bool stateless_rp = lsp_is_router(op->nbsp)
+        && !op->enable_router_port_acl
+        && smap_get_bool(&op->nbsp->options, "stateless_router_port_acl",
+                         false);
     const char *ingress_action = "next;";
     const char *egress_action =
-        (has_stateful_acl && !lsp_is_localnet(op->nbsp))
+        (has_stateful_acl && !lsp_is_localnet(op->nbsp) && !stateless_rp)
         ? "next;"
         : "flags.pkt_sampled = 0; ct_clear; next;";
 
@@ -6933,6 +6940,13 @@ skip_port_from_conntrack(const struct ovn_datapath *od, struct ovn_port *op,
     ovn_lflow_add(lflows, od, out_stage, priority, egress_match, egress_action,
                   lflow_ref, WITH_IO_PORT(op->key),
                   WITH_HINT(&op->nbsp->header_));
+    if (stateless_rp) {
+        /* Stateless filters (ACL priority + offset) and the
+         * REGBIT_ACL_STATELESS pre-LB flows must not preempt ct_clear. */
+        ovn_lflow_add(lflows, od, out_stage, UINT16_MAX, egress_match,
+                      egress_action, lflow_ref, WITH_IO_PORT(op->key),
+                      WITH_HINT(&op->nbsp->header_));
+    }
 
     free(ingress_match);
     free(egress_match);

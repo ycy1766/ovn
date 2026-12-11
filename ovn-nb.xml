@@ -1503,6 +1503,41 @@
           <code>false</code>.
         </column>
 
+        <column name="options" key="stateless_router_port_acl"
+                type='{"type": "boolean"}'>
+          <p>
+            Optional.  If set to <code>true</code>, IP traffic leaving the
+            logical switch through this router port always has its
+            connection tracking state cleared before the
+            <code>to-lport</code> ACLs are evaluated.  The default value is
+            <code>false</code>.
+          </p>
+
+          <p>
+            When the logical switch has stateful ACLs, router ports skip
+            conntrack but, by default, keep the connection tracking state
+            that was set in the ingress pipeline in the zone of the source
+            port.  Reply and related traffic of connections tracked for
+            another port is therefore accepted before any
+            <code>to-lport</code> ACL applied to the router port is
+            evaluated, and <code>drop</code> ACLs applied to the router
+            port may mark connections of the source port as blocked.  With
+            this option, the <code>to-lport</code> ACLs applied to the
+            router port are evaluated for every packet as for untracked
+            traffic, which is what a CMS needs in order to implement
+            stateless filtering on router ports of a switch that also has
+            stateful ACLs on other ports.  ACLs with action
+            <code>allow-related</code> applied to such a router port no
+            longer benefit from the borrowed connection tracking state.
+          </p>
+
+          <p>
+            This option is ignored if
+            <ref column="options" key="enable_router_port_acl"/> is set to
+            <code>true</code>.
+          </p>
+        </column>
+
         <column name="options" key="ct-zone-limit"
                 type='{"type": "integer", "minInteger": 0,
                        "maxInteger": 4294967295}'>

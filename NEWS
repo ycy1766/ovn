@@ -1,5 +1,10 @@
 Post v26.09.0
 --------------
+   - Added a new Logical_Switch_Port option "stateless_router_port_acl" for
+     router ports. When set, the conntrack state inherited from the ingress
+     pipeline is cleared before to-lport ACLs applied to the router port are
+     evaluated, so that stateless ACLs on a router port are enforced on
+     switches that also have stateful ACLs.
    - Incremental processing commands in ovn-appctl can select an engine
      by name with --engine=NAME. Use inc-engine/list-engines to discover
      names.
